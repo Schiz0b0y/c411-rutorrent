@@ -1,3 +1,4 @@
+const clientType = document.getElementById("clientType");
 const url = document.getElementById("url");
 const login = document.getElementById("login");
 const password = document.getElementById("password");
@@ -7,6 +8,7 @@ const defaultLabelSelect = document.getElementById("defaultLabel");
 
 async function load(){
     const data = await browser.storage.local.get([
+        "clientType",
         "rutorrentUrl",
         "login",
         "password",
@@ -14,17 +16,13 @@ async function load(){
         "default_label"
     ]);
 
-    // remplir champs
+    clientType.value = data.clientType || "rutorrent";
     url.value = data.rutorrentUrl || "";
     login.value = data.login || "";
     password.value = data.password || "";
 
     const labelsArray = data.labels || [];
-
-    // textarea
     labels.value = labelsArray.join("\n");
-
-    // select
     defaultLabelSelect.innerHTML = "";
 
     labelsArray.forEach(label => {
@@ -42,13 +40,8 @@ async function load(){
 }
 
 labels.addEventListener("input", () => {
-    const parsed = labels.value
-        .split("\n")
-        .map(l => l.trim())
-        .filter(Boolean);
-
+    const parsed = labels.value.split("\n").map(l => l.trim()).filter(Boolean);
     defaultLabelSelect.innerHTML = "";
-
     parsed.forEach(label => {
         const opt = document.createElement("option");
         opt.value = label;
@@ -58,13 +51,10 @@ labels.addEventListener("input", () => {
 });
 
 document.getElementById("save").onclick = async () => {
-
-    const parsedLabels = labels.value
-        .split("\n")
-        .map(l => l.trim())
-        .filter(Boolean);
+    const parsedLabels = labels.value.split("\n").map(l => l.trim()).filter(Boolean);
 
     await browser.storage.local.set({
+        clientType: clientType.value,
         rutorrentUrl: url.value.trim(),
         login: login.value.trim(),
         password: password.value,
@@ -75,18 +65,10 @@ document.getElementById("save").onclick = async () => {
     status.textContent = "Configuration sauvegardée";
 };
 
-    /* ====================
-        TEST CONNEXION
-    ==================== */
-
 document.getElementById("test").onclick = async () => {
-
     status.textContent = "Test en cours...";
-
-    const response = await browser.runtime.sendMessage({
-        type: "TEST_CONNECTION"
-    });
-
+    const response = await browser.runtime.sendMessage({ type: "TEST_CONNECTION" });
+    
     if(response.success){
         status.textContent = "Connexion OK";
     } else {
