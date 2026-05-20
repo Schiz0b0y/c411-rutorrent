@@ -6,10 +6,18 @@
 </head>
 <body>
 
-<h2>Configuration ruTorrent pour C411</h2>
+<h2>Configuration C411 → Seedbox</h2>
 
 <div class="section">
-<label>URL ruTorrent</label>
+<label>Client Seedbox</label>
+<select id="clientType">
+  <option value="rutorrent">ruTorrent</option>
+  <option value="qbittorrent">qBittorrent</option>
+</select>
+</div>
+
+<div class="section">
+<label>URL</label>
 <input id="url" placeholder="https://seedbox/rutorrent/">
 </div>
 
@@ -24,7 +32,7 @@
 </div>
 
 <div class="section">
-<label>Labels (un par lignes)</label>
+<label>Labels / Catégories (un par ligne)</label>
 <textarea id="labels" placeholder="un label par ligne"></textarea>
 </div>
 
