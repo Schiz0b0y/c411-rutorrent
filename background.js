@@ -1,3 +1,22 @@
+/* ====================
+   REWRITE ORIGIN & FETCH HEADERS (Extensions -> Seedbox)
+==================== */
+browser.webRequest.onBeforeSendHeaders.addListener(
+    (details) => {
+        if (details.tabId === -1 && details.originUrl && details.originUrl.startsWith("moz-extension://")) {
+            const targetOrigin = new URL(details.url).origin;
+            const requestHeaders = details.requestHeaders.filter(
+                (header) => !["origin", "referer", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-dest"].includes(header.name.toLowerCase())
+            );
+            requestHeaders.push({ name: "Origin", value: targetOrigin });
+            requestHeaders.push({ name: "Referer", value: targetOrigin + "/" });
+            return { requestHeaders };
+        }
+    },
+    { urls: ["<all_urls>"] },
+    ["blocking", "requestHeaders"]
+);
+
 browser.runtime.onMessage.addListener(async (msg) => {
 
     const config = await browser.storage.local.get([
@@ -46,9 +65,12 @@ browser.runtime.onMessage.addListener(async (msg) => {
     ==================== */
     if(msg.type === "SEND_TORRENT"){
         try {
-            const res = await fetch(msg.torrentURL);
+            const res = await fetch(msg.torrentURL, { credentials: "include" });
+            if (!res.ok) {
+                return { success: false, error: `Échec téléchargement C411 (HTTP ${res.status})` };
+            }
             const buffer = await res.arrayBuffer();
-            const blob = new Blob([buffer]);
+            const blob = new Blob([buffer], { type: "application/x-bittorrent" });
 
             if (clientType === "qbittorrent") {
                 return await uploadQbittorrent(baseUrl, blob, msg.label, config.login, config.password);
@@ -77,13 +99,23 @@ browser.runtime.onMessage.addListener(async (msg) => {
 
 async function testQbittorrent(url, login, password) {
     try {
-        const formData = new URLSearchParams();
+        // 1. Vérifier si la session cookie QBT_SID existante est déjà valide
+        const checkRes = await fetch(`${url}/api/v2/app/version`, {
+            method: 'GET',
+            credentials: 'include'
+        });
+        if (checkRes.ok) {
+            return { success: true, status: 200 };
+        }
+
+        // 2. Sinon, authentification via FormData (contourne le blocage x-www-form-urlencoded du proxy)
+        const formData = new FormData();
         formData.append('username', login);
         formData.append('password', password);
 
         const res = await fetch(`${url}/api/v2/auth/login`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            credentials: 'include',
             body: formData
         });
 
@@ -91,7 +123,7 @@ async function testQbittorrent(url, login, password) {
         if (res.ok && text === 'Ok.') {
             return { success: true, status: 200 };
         }
-        return { success: false, error: "Identifiants qBittorrent incorrects" };
+        return { success: false, error: `Identifiants qBittorrent incorrects (HTTP ${res.status})` };
     } catch (e) {
         return { success: false, error: "Erreur réseau qBittorrent" };
     }
@@ -99,28 +131,52 @@ async function testQbittorrent(url, login, password) {
 
 async function uploadQbittorrent(url, blob, label, login, password) {
     try {
-        // 1. Authentification pour forcer/renouveler le cookie
-        const authRes = await testQbittorrent(url, login, password);
-        if (!authRes.success) return authRes;
+        const buildForm = () => {
+            const form = new FormData();
+            form.append("torrents", blob, "file.torrent");
+            if (label) form.append("category", label);
+            return form;
+        };
 
-        // 2. Ajout du torrent
-        const form = new FormData();
-        form.append("torrents", blob, "file.torrent");
-        if (label) form.append("category", label);
-
-        const res = await fetch(`${url}/api/v2/torrents/add`, {
+        // 1. Tentative directe avec la session existante
+        let res = await fetch(`${url}/api/v2/torrents/add`, {
             method: 'POST',
-            body: form
+            credentials: 'include',
+            body: buildForm()
         });
 
+        // 2. Ré-authentification si la session a expiré (403)
+        if (res.status === 403) {
+            const authRes = await testQbittorrent(url, login, password);
+            if (!authRes.success) return authRes;
+
+            res = await fetch(`${url}/api/v2/torrents/add`, {
+                method: 'POST',
+                credentials: 'include',
+                body: buildForm()
+            });
+        }
+
         const text = await res.text();
+        let isSuccess = res.ok && text === 'Ok.';
+
+        // Support du format JSON de qBittorrent v5.2+
+        if (res.ok && !isSuccess) {
+            try {
+                const json = JSON.parse(text);
+                if (json.success_count > 0 || (Array.isArray(json.added_torrent_ids) && json.added_torrent_ids.length > 0)) {
+                    isSuccess = true;
+                }
+            } catch (_) {}
+        }
+
         return {
-            success: res.ok && text === 'Ok.',
+            success: isSuccess,
             status: res.status,
-            response: text
+            error: isSuccess ? null : `Erreur ajout qBittorrent (HTTP ${res.status} : ${text})`
         };
     } catch (e) {
-        return { success: false, error: "Erreur réseau lors de l'upload" };
+        return { success: false, error: "Erreur réseau lors de l'upload : " + e.message };
     }
 }
 
